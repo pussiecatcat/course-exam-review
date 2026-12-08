@@ -3,6 +3,7 @@ __pycache__/
 *.pyo
 .review/
 course-review/
+course-translation/
 *.zip
 .DS_Store
 Thumbs.db

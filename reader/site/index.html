@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+/* 自检提示：默认就在页面上，正常启动后移除；脚本完全没运行时 2 秒后也会显示 */
+#boot{position:fixed;top:0;left:0;right:0;bottom:0;z-index:999;background:#f6f6f3;overflow:auto;font:16px/1.8 "PingFang SC","Microsoft YaHei",sans-serif;color:#1f2328;opacity:0;animation:boot-in .2s 2s forwards}
+#boot.show{opacity:1;animation:none}
+#boot>div{max-width:640px;margin:9vh auto;padding:26px 32px;background:#fff;border:1px solid #d8dbe0;border-radius:10px}
+#boot h1{font-size:21px;margin:0 0 8px}#boot ol{padding-left:1.4em}#boot small{color:#57606a;word-break:break-all}
+@keyframes boot-in{to{opacity:1}}
+</style>
+<script>
+var BOOT_MISSING=[];
+window.addEventListener('error',function(e){var t=e.target;
+  if(t&&(t.tagName==='SCRIPT'||t.tagName==='LINK'))BOOT_MISSING.push(t.getAttribute('src')||t.getAttribute('href'));
+  else if(e.message&&!window.__started)window.BOOT_ERROR=e.message;},true);
+</script>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div id="boot"><div>
+  <h1>网页没能正常打开</h1>
+  <p id="boot-why">网页脚本没有运行。常见原因是用邮件、微信或网盘的“预览”打开，或者浏览器禁用了 JavaScript。</p>
+  <ol>
+    <li>把整个 zip 下载到电脑并<b>完整解压</b>（Windows：右键“全部解压缩”；Mac：双击 zip）。</li>
+    <li>打开解压后的文件夹，确认 <b>index.html</b> 和 <b>assets</b> 文件夹在一起。</li>
+    <li>用 Chrome、Edge、Safari 或 Firefox 打开 index.html。</li>
+  </ol>
+  <small id="boot-detail"></small>
+</div></div>
+<header id="topbar">
+  <button id="btn-toc" class="tb" title="目录（T）">☰ 目录</button>
+  <div id="loc"><div id="loc-1"></div><div id="loc-2"></div></div>
+  <div class="tb-group nav">
+    <button id="btn-prev" class="tb" title="上一页（←）">‹ 上一页</button>
+    <span class="jump"><select id="file-sel" title="选择课件文件"></select><input id="jump" type="text" inputmode="numeric" title="输入原始页码后回车"><span id="jump-total"></span></span>
+    <button id="btn-next" class="tb" title="下一页（→）">下一页 ›</button>
+  </div>
+  <div class="tb-group search-wrap"><input id="q" type="search" placeholder="全文搜索：原文 / 译文 / 讲解（/）" autocomplete="off"></div>
+  <button id="btn-check" class="tb" title="逐页完成清单">清单</button>
+  <button id="btn-help" class="tb" title="使用说明">?</button>
+</header>
+
+<aside id="toc" aria-label="目录"><div id="toc-inner"></div></aside>
+<div id="search-panel"><div id="search-head"></div><ol id="search-results"></ol></div>
+
+<div id="mobile-switch">
+  <button data-mode="both" class="on">对照</button><button data-mode="left">只看原页</button><button data-mode="right">只看讲解</button>
+</div>
+
+<main id="reader">
+  <section id="left">
+    <div id="viewer-tools">
+      <button class="vt" data-z="out" title="缩小（-）">−</button>
+      <span id="zoom-label">适应宽度</span>
+      <button class="vt" data-z="in" title="放大（+）">＋</button>
+      <button class="vt" data-z="width" title="适应宽度（0）">宽度</button>
+      <button class="vt" data-z="fit" title="完整显示整页">整页</button>
+      <button class="vt" data-z="big" title="大图查看（F）">⛶ 大图</button>
+      <a class="vt" id="open-img" target="_blank" rel="noopener" title="在新标签页打开原图">原图</a>
+      <a class="vt" id="open-pdf" target="_blank" rel="noopener" title="打开原 PDF 对应页">PDF</a>
+      <span id="page-badge"></span>
+    </div>
+    <div id="viewer"><div id="stage"><img id="slide" alt="课件原页" draggable="false"><div id="img-miss" class="img-miss" hidden>这一页的原图没有找到：<br><code id="img-miss-path"></code><br>多半是解压或复制时漏了文件，请重新完整解压一次。右侧的翻译和讲解不受影响。</div></div></div>
+  </section>
+  <div id="splitter" tabindex="0" role="separator" aria-orientation="vertical" title="拖动调整左右宽度；双击恢复默认；聚焦后可用方向键"></div>
+  <section id="right">
+    <div id="unit"></div>
+    <div id="bottom-nav"><button id="b-prev" class="tb">‹ 上一页</button><button id="b-next" class="tb">下一页 ›</button></div>
+  </section>
+</main>
+
+<div id="lightbox" hidden><div id="lb-stage"><img id="lb-img" alt="原页大图" draggable="false"></div>
+  <div id="lb-tools"><button class="vt" data-lb="out">−</button><span id="lb-zoom"></span><button class="vt" data-lb="in">＋</button><button class="vt" data-lb="fit">适应</button><button class="vt" data-lb="close">关闭（Esc）</button></div></div>
+
+<div id="modal" class="modal" hidden><div class="modal-box"><button class="modal-x" title="关闭">×</button><div id="modal-body"></div></div></div>
+
+<script src="assets/katex/katex.min.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script>
+(function(){
+  var b=document.getElementById('boot');
+  function report(){
+    var n=BOOT_MISSING.length;
+    if(window.__started&&!n){if(b.parentNode)b.parentNode.removeChild(b);return;}
+    var why=document.getElementById('boot-why'),p=location.href.split('#')[0];
+    try{p=decodeURIComponent(p);}catch(e){}
+    if(n>=4&&/\.zip|\/Temp\/|\/7z[A-Z0-9]{6,}|\/Rar\$/i.test(p))why.textContent='你是在压缩包里直接打开的，网页需要的其他文件还没有解压出来。';
+    else if(n>=4)why.textContent='index.html 旁边没有 assets 文件夹。可能只复制了 index.html 这一个文件，或者 zip 没有完整解压。';
+    else if(n)why.textContent='assets 文件夹里缺少文件，多半是解压或复制时中断了。请重新完整解压一次。';
+    else why.textContent='文件齐全，但浏览器运行脚本时出错，多半是浏览器版本太旧。请换新版 Chrome、Edge、Safari 或 Firefox。';
+    document.getElementById('boot-detail').textContent='当前位置：'+p+(n?'　缺少：'+BOOT_MISSING.join('、'):'')+(window.BOOT_ERROR?'　错误：'+window.BOOT_ERROR:'');
+    if(!b.parentNode)document.body.appendChild(b);
+    b.className='show';
+  }
+  report();
+  window.addEventListener('load',report); // 样式表的加载失败可能比脚本晚报
+})();
+</script>
+</body>
+</html>

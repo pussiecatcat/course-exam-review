@@ -1,10 +1,19 @@
 # course-exam-review
 
-> 把课件、笔记、作业和往年题，变成一套能直接复习、直接自测的考试包。
+> 把课件变成能看懂的逐页对照网页，或者一套能直接复习、直接自测的考试包。
 
-一个面向 **电子系课程**（无线通信、微波工程、数字信号处理等）的 [Claude Code](https://claude.com/claude-code) skill。你只需要把课件和考试材料放进一个文件夹，它会自动完成材料梳理、知识体系重组、中文精讲讲义、英文自测题、速查表、复习计划、覆盖检查和源文件打包。
+一个面向 **电子系课程**（无线通信、微波工程、数字信号处理等）的 [Claude Code](https://claude.com/claude-code) skill。把课件和考试材料放进一个文件夹，选一种模式：
 
-不是“把 PPT 压缩一遍”，而是按考试的方式重新组织：**哪些必须背、公式怎么来的、例题怎么下手、哪里最容易错、还剩几天怎么安排。**
+| | 直白翻译版 | 总结版 |
+|---|---|---|
+| 适合 | 英文课件看着吃力，想一页一页弄懂 | 已经大致看过，要抓重点、做题、排时间 |
+| 内容 | 每页原图 + 完整中文翻译 + 详解、公式、推导、图表、例题、易错点、课件疑点 | 中文精讲讲义、英文自测、速查表、复习计划、覆盖检查 |
+| 顺序 | 按课件原页，一页不漏 | 按知识体系重排 |
+| 成品 | `course-translation/` 离线网页 + zip | `course-review/` PDF / 网页 / 源文件 |
+
+说“逐页翻译讲解这些课件”会用直白翻译版，说“整理重点和复习计划”会用总结版；两种都要时课件只提取一次。
+
+总结版不是“把 PPT 压缩一遍”，而是按考试的方式重新组织：**哪些必须背、公式怎么来的、例题怎么下手、哪里最容易错、还剩几天怎么安排。**
 
 <p align="center">
   <img src="docs/preview-pdf.png" width="94%" alt="Generated A4 lecture notes: chapter page and worked example with figure">
@@ -53,7 +62,19 @@ python -m pip install -r requirements.txt
 
 ---
 
-## 它会产出什么
+## 直白翻译版
+
+- 左边课件原页，右边翻译和讲解；带目录、全文搜索、原图放大、完成清单、疑点汇总，手机上也能看。
+- 课件原话和补充讲解分开标。课件疑似有错或看不清的地方单独列出，不悄悄改。
+- 每条公式在生成时检查；没写完的页会列出来，中断后可以接着做。
+- 双击 `index.html` 就能打开，不联网。换电脑时复制整个 zip，**先完整解压**再打开；只拿走 `index.html` 时，页面会说明缺了什么。
+- 另需 Node.js 18+，不用 `npm install`。
+
+下面从“总结版会产出什么”到“质量门槛”讲的都是总结版；安装步骤两种模式通用。
+
+---
+
+## 总结版会产出什么
 
 | 交付物 | 内容 |
 |---|---|
@@ -66,7 +87,7 @@ python -m pip install -r requirements.txt
 
 ---
 
-## 工作流
+## 总结版工作流
 
 ```
 材料盘点
@@ -113,7 +134,8 @@ python -c "import pymupdf, pptx, docx, PIL; print('deps ok')"
 可选：
 
 - **PPT 逐页渲染**：Windows 上装 PowerPoint（推荐）或 LibreOffice；两者都没有时只能抽文本/内嵌图。
-- **PDF 导出**：Edge 或 Chrome。
+- **PDF 导出**（总结版）：Edge 或 Chrome。
+- **直白翻译版**：Node.js 18+。
 - **视频抽帧**：`pip install opencv-python`。
 
 ---
@@ -154,7 +176,7 @@ python -c "import pymupdf, pptx, docx, PIL; print('deps ok')"
 
 ---
 
-## 输出结构
+## 总结版输出结构
 
 ```
 course-review/
@@ -228,8 +250,9 @@ course-review/
 ## 目录
 
 ```
-SKILL.md                 # skill 入口与完整流程
-references/              # 内容模板、考试画像、流程、交付物、质检、互动自测
+SKILL.md                 # 入口：选模式、提取、通用规则
+references/              # mode-translate（直白翻译版）、mode-summary（总结版）及总结版的细则
+reader/                  # 直白翻译版：build.js / pack.py / 网页模板 / markdown-it
 scripts/                 # ingest / build / print_pdf / check / plan / coverage / selftest / package
 assets/                  # style.css / app.js / 离线 KaTeX
 templates/               # HTML 模板、考试画像与知识点表示例
@@ -244,4 +267,4 @@ VALIDATION.md            # 验证报告
 
 MIT。见 [LICENSE](LICENSE)。
 
-KaTeX 以 MIT 协议随仓库分发，版权归 Khan Academy 及其他贡献者；完整许可见 [assets/katex/LICENSE](assets/katex/LICENSE)。
+第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。KaTeX 以 MIT 协议随仓库分发，版权归 Khan Academy 及其他贡献者；完整许可见 [assets/katex/LICENSE](assets/katex/LICENSE)。

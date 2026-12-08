@@ -1,6 +1,6 @@
 # Validation report
 
-Date: 2026-10-28  
+Date: 2026-12-08（两种模式合并后）；第 1–5 节的总结版首次验证为 2026-10-28  
 验证方式：脚本编译 + 端到端合成样例（8 章、1 张图、2 道英文自测题）+ 源文件重编译。
 
 ## 1. 结构检查
@@ -13,6 +13,8 @@ course-exam-review/
 │   ├── deliverables.md
 │   ├── exam-profile.md
 │   ├── interactive-selftest.md
+│   ├── mode-summary.md（总结版流程）
+│   ├── mode-translate.md（直白翻译版流程）
 │   ├── pipeline.md
 │   └── quality-gates.md
 ├── scripts/
@@ -24,6 +26,7 @@ course-exam-review/
 │   ├── coverage.py
 │   ├── selftest.py
 │   └── package.py
+├── reader/（直白翻译版：build.js 生成网页，pack.py 打包，site/ 网页模板）
 ├── assets/
 │   ├── style.css
 │   ├── app.js
@@ -90,3 +93,47 @@ python -m py_compile ingest.py build.py print_pdf.py check.py plan.py coverage.p
 - 复习计划是启发式排程（优先级 + 前置 + 每日时长 + 20% 预留），不是最优解；生成后可按实际进度微调。
 - 自测题数量门槛是建议值；样例只有 2 题，因此质检给出警告而不是失败。
 - 源文件重编译需要与交付版相同的字体/浏览器环境；本机验证页数一致（13 页）。
+
+## 6. 两种模式合并后的验证（2026-12-08，macOS + Google Chrome）
+
+### 总结版
+
+除 `ingest.py` 外脚本没有改动。用新版 `ingest.py` 提取一份 3 页的 PDF，配 8 个内容文件、1 张图、2 道题，按 `mode-summary.md` 的命令顺序跑完：
+
+| 步骤 | 结果 |
+|---|---|
+| `selftest.py`、`plan.py`、`coverage.py --strict` | 退出 0 |
+| `build.py` + `print_pdf.py` | 主讲义 12 页，题目 1 页，答案 1 页，速查 2 页 |
+| `package.py --verify` | 109 个文件，PASS；从 `source/` 重新编译也是 12 页 |
+| `check.py` | PASS，0 失败，1 警告（样例只有 2 题） |
+
+### 直白翻译版
+
+用一门课已经写好的内容（21 个 PDF、385 页）重新生成，在 Chrome 里以 `file://` 打开：
+
+| 检查 | 结果 |
+|---|---|
+| `build.js --final` | 385 页，0 错误，0 警告 |
+| 逐页渲染 | 没有公式报错、裸露的 LaTeX 或 HTML 标签，没有自测题 |
+| 搜索、跳转、清单、帮助、375 px 手机宽度、缺图提示 | 正常 |
+| `pack.py` 的 zip 解压后打开 | 文件与原网页一致，385 张页图都能加载，控制台无报错 |
+| 只拷出 `index.html` 单独打开 | 显示原因和解决办法，不是空白页 |
+
+再从一份 63 页的英文课件 PDF 开始，走完提取、逐页撰写、校对、生成、打包。撰写和校对都由 Claude 完成，没有派给外部模型：
+
+| 检查 | 结果 |
+|---|---|
+| 对照原图校对 | 63 页都看过；改了十多页，多数是列表层级和原页不一致，也有漏译的图、合并的条目和混进翻译的解释 |
+| `build.js --final` | 63 页全部完成，9 处课件疑点，0 错误，0 警告 |
+| zip 解压后打开 | 63 页和页图正常，中英文搜索、跳转、手机宽度正常，控制台无报错 |
+
+这次发现并修好了生成器的两个问题，修好后上面 385 页的内容没有变化：
+
+- 用两个反引号包住的代码里有 `$` 时，被误报为未配对的公式符号。
+- 表格里的 `` `\|` `` 会让这一格的文字丢失。现在能正常显示；漏写 `\` 时会报错，不再悄悄丢字。
+
+### 还没验证
+
+- 把直白翻译版的撰写派给外部模型（当时额度用完）。
+- PPT/PPTX 输入（本机没有 `python-pptx` 和 LibreOffice）。
+- Windows。

@@ -4,7 +4,7 @@
 ingest.py — 课程资料提取器
 
 用法:
-    python ingest.py --input <文件或目录...> --out .review [--dpi 120] [--dry-run]
+    python ingest.py --input <文件或目录...> --out .review [--dpi 120] [--dry-run] [--translate]
 
 产物:
     .review/manifest.json     每个输入页的文本、图片、备注、媒体
@@ -12,12 +12,19 @@ ingest.py — 课程资料提取器
     .review/coverage.csv      每一页 -> 讲义章节（初始为空）
     .review/slides/*.png      每页渲染图
     .review/media/*           抽出的图片/视频/关键帧
+
+加 --translate（直白翻译版）时另外生成:
+    .review/translate/pages.json     每份课件的编号（f01、f02…）、页数、每页文字层和备注
+    .review/translate/course.json    课程名、分讲、公式宏；只在没有时创建，之后由你编辑
+    .review/translate/pages/fXX/*.jpg  2000 像素宽的原页图
+    .review/translate/originals/*    原课件（网页里点“PDF”打开）
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -32,7 +39,9 @@ SUPPORTED = {
     ".pptx", ".ppt", ".pdf", ".docx", ".doc", ".md", ".txt",
     ".png", ".jpg", ".jpeg", ".webp", ".bmp",
 }
-SKIP_DIRS = {".review", "course-review", "__pycache__", ".git", ".claude", "node_modules"}
+JPG_WIDTH = 2000   # 直白翻译版原页图的宽度
+JPG_MAX_HEIGHT = 4000
+SKIP_DIRS = {".review", "course-review", "course-translation", "__pycache__", ".git", ".claude", "node_modules"}
 
 
 # ---------------------------------------------------------------- utilities
@@ -280,7 +289,7 @@ def _convert_ppt_to_pptx(src: Path, tmpdir: Path) -> Path | None:
         return None
 
 
-def extract_pptx(path: Path, out: Path, prefix: str, dpi: int) -> dict:
+def extract_pptx(path: Path, out: Path, prefix: str, dpi: int, keep_pdf: Path | None = None) -> dict:
     from pptx import Presentation
 
     work = out
@@ -300,7 +309,7 @@ def extract_pptx(path: Path, out: Path, prefix: str, dpi: int) -> dict:
     prs = Presentation(str(src))
     w = prs.slide_width or 9144000
     h = prs.slide_height or 6858000
-    width_px = 1600
+    width_px = JPG_WIDTH if keep_pdf else 1600
     height_px = int(round(width_px * h / w))
     aspect = f"{w}:{h}"
 
@@ -311,6 +320,8 @@ def extract_pptx(path: Path, out: Path, prefix: str, dpi: int) -> dict:
         pdf = _pptx_to_pdf_libreoffice(path, tmp_pdf_dir)
         if pdf:
             rendered = _render_pdf_pages(pdf, slides_dir, prefix, dpi)
+            if keep_pdf:
+                shutil.copy2(pdf, keep_pdf)
         shutil.rmtree(tmp_pdf_dir, ignore_errors=True)
     if not rendered:
         log(f"[warn] {path.name}: 未能渲染任何页面（无 PowerPoint/LibreOffice），将只有文本层。")
@@ -395,6 +406,9 @@ def extract_pdf(path: Path, out: Path, prefix: str, dpi: int) -> dict:
     import pymupdf
 
     doc = pymupdf.open(str(path))
+    if doc.needs_pass:
+        doc.close()
+        raise RuntimeError("这份 PDF 需要密码才能打开，请提供一份能直接打开的版本")
     items = []
     for i, page in enumerate(doc, 1):
         text = (page.get_text("text") or "").strip()
@@ -625,12 +639,132 @@ def write_meta_if_absent(manifest: dict, out: Path) -> None:
     meta.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+# ---------------------------------------------------------------- translate mode
+def _pdf_to_jpgs(pdf: Path, dest: Path) -> int:
+    import pymupdf
+
+    doc = pymupdf.open(str(pdf))
+    for i, page in enumerate(doc, 1):
+        zoom = min(JPG_WIDTH / page.rect.width, JPG_MAX_HEIGHT / page.rect.height)
+        page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).save(str(dest / f"{i:03d}.jpg"), jpg_quality=85)
+    n = len(doc)
+    doc.close()
+    return n
+
+
+def _image_to_jpg(src: Path, dest: Path) -> None:
+    from PIL import Image, ImageOps
+
+    im = ImageOps.exif_transpose(Image.open(src))
+    if im.mode in ("RGBA", "LA", "P"):          # 透明底按白底处理，否则会变黑
+        im = im.convert("RGBA")
+        bg = Image.new("RGB", im.size, "white")
+        bg.paste(im, mask=im.getchannel("A"))
+        im = bg
+    im = im.convert("RGB")
+    im.thumbnail((JPG_WIDTH, JPG_MAX_HEIGHT))
+    im.save(dest, quality=88)
+
+
+def write_translate(sources: list[dict], out: Path, pdfs: dict[str, Path]) -> list[str]:
+    """写 .review/translate/。返回没能处理的文件（每条一句原因）。"""
+    work = out / "translate"
+    for d in ("content", "pages", "originals"):
+        (work / d).mkdir(parents=True, exist_ok=True)
+    index = work / "pages.json"
+    old: list[dict] = json.loads(index.read_text(encoding="utf-8")) if index.exists() else []
+    # 重跑时编号不变：先按完整路径认，再按文件名认；新文件接着往后编
+    match: dict[str, dict] = {}
+    free = list(old)
+    for key in (lambda o, s: o.get("path") == s["path"], lambda o, s: o["name"] == s["source"]):
+        for s in sources:
+            hit = next((o for o in free if key(o, s)), None) if s["path"] not in match else None
+            if hit:
+                match[s["path"]] = hit
+                free.remove(hit)
+    last = max([int(o["id"][1:]) for o in old], default=0)
+    problems: list[str] = []
+    entries = {o["id"]: o for o in old}
+    for s in sources:
+        src = Path(s["path"])
+        if s["type"] == "error":
+            problems.append(f"{s['source']}：{s['error']}")
+            continue
+        if s["type"] in {"docx", "text"}:
+            problems.append(f"{s['source']}：没有固定页面，不能逐页对照；需要翻译就先导出成 PDF")
+            continue
+        if not s["items"] or any(not it["image"] for it in s["items"]):
+            problems.append(f"{s['source']}：页面没有渲染出来（需要 PowerPoint 或 LibreOffice），请先导出成 PDF")
+            continue
+        prev = match.get(s["path"])
+        if prev:
+            fid = prev["id"]
+        else:
+            last += 1
+            fid = f"f{last:02d}"
+        sha = hashlib.sha256(src.read_bytes()).hexdigest()
+        imgs = work / "pages" / fid
+        n = len(s["items"])
+        same = bool(prev) and prev.get("sha256") == sha
+        if prev and not same:
+            log(f"[warn] {s['source']}（{fid}）和上次不一样了，已写的 content/{fid}*.md 要重新对照")
+        if not (same and len(list(imgs.glob("*.jpg"))) == n and (work / prev["original"]).exists()):
+            shutil.rmtree(imgs, ignore_errors=True)
+            imgs.mkdir(parents=True)
+            pdf = src if s["type"] == "pdf" else pdfs.get(s["path"])
+            if pdf and pdf.exists():
+                got = _pdf_to_jpgs(pdf, imgs)
+                if got != n:
+                    problems.append(f"{s['source']}：课件 {n} 页，转出的 PDF 是 {got} 页（可能有隐藏页），请先导出成 PDF 再做")
+                    shutil.rmtree(imgs)
+                    continue
+                orig = pdf
+            else:
+                for it in s["items"]:
+                    _image_to_jpg(out / it["image"], imgs / f"{it['index']:03d}.jpg")
+                orig = src
+            for stale in (work / "originals").glob(f"{fid}.*"):
+                stale.unlink()
+            original = f"originals/{fid}{orig.suffix.lower()}"
+            shutil.copy2(orig, work / original)
+        else:
+            original = prev["original"]
+        entries[fid] = {"id": fid, "name": s["source"], "path": s["path"], "sha256": sha, "original": original, "count": n,
+                        "pages": [{"p": it["index"], "raw": it["text"] if s["type"] == "pdf" else f"{it['title']}\n{it['text']}",
+                                   **({"notes": it["notes"]} if it["notes"] else {})} for it in s["items"]]}
+    for o in free:
+        log(f"[info] 这次的输入里没有 {o['name']}（{o['id']}），沿用上次提取的内容")
+    result = [entries[k] for k in sorted(entries, key=lambda x: int(x[1:]))]
+    index.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    conf = work / "course.json"
+    if conf.exists():
+        course = json.loads(conf.read_text(encoding="utf-8-sig"))
+    else:
+        name = json.loads((out / "meta.json").read_text(encoding="utf-8-sig")).get("course") or "课程"
+        course = {"course": name, "subtitle": "课件对照复习", "slug": slugify(name + "."), "macros": {}, "chapters": [], "files": {}}
+    placed = {f for c in course["chapters"] for f in c["files"]}
+    added = [e for e in result if e["id"] not in placed]
+    for e in added:
+        stem = Path(e["name"]).stem
+        course["chapters"].append({"id": "c-" + e["id"], "name": stem, "en": "", "files": [e["id"]]})
+        course.setdefault("files", {}).setdefault(e["id"], {"short": stem[:24], "badText": False})
+    if added or not conf.exists():
+        conf.write_text(json.dumps(course, ensure_ascii=False, indent=1), encoding="utf-8")
+    log("")
+    log(f"直白翻译版：{len(result)} 份课件，{sum(e['count'] for e in result)} 页 -> {work}")
+    for e in result:
+        log(f"  {e['id']}  {e['count']:>3} 页  {e['name']}")
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="课程资料提取器")
     ap.add_argument("--input", nargs="+", required=True, help="文件或目录")
     ap.add_argument("--out", default=".review", help="工作目录（默认 .review）")
     ap.add_argument("--dpi", type=int, default=120, help="PDF 渲染 DPI")
     ap.add_argument("--dry-run", action="store_true", help="只列出文件，不提取")
+    ap.add_argument("--translate", action="store_true", help="另外生成直白翻译版需要的高清页图和原文件")
     args = ap.parse_args()
 
     files = scan_inputs(args.input)
@@ -650,12 +784,18 @@ def main() -> int:
 
     used: set[str] = set()
     sources = []
+    pdfs: dict[str, Path] = {}
+    if args.translate:
+        (out / "pdf").mkdir(exist_ok=True)
     for f in files:
         prefix = unique_prefix(slugify(f.name), used)
         log(f"[ingest] {f.name} -> {prefix}")
         try:
             if f.suffix.lower() in {".pptx", ".ppt"}:
-                sources.append(extract_pptx(f, out, prefix, args.dpi))
+                if args.translate:
+                    pdfs[str(f)] = out / "pdf" / f"{prefix}.pdf"
+                    pdfs[str(f)].unlink(missing_ok=True)
+                sources.append(extract_pptx(f, out, prefix, args.dpi, pdfs.get(str(f))))
             elif f.suffix.lower() == ".pdf":
                 sources.append(extract_pdf(f, out, prefix, args.dpi))
             elif f.suffix.lower() in {".docx", ".doc"}:
@@ -699,6 +839,16 @@ def main() -> int:
     log("")
     log(f"完成：{st['sources']} 个来源，{st['items']} 页/条目，其中图片型 {st['image_only']}。")
     log(f"工作目录：{out}")
+    if args.translate:
+        problems = write_translate(sources, out, pdfs)
+        if problems:
+            log("")
+            log("以下文件没有进入直白翻译版，必须告诉用户：")
+            for p in problems:
+                log(f"  - {p}")
+            return 1
+        log("下一步：检查 translate/course.json 的分讲，再按 references/mode-translate.md 逐页写 translate/content/。")
+        return 0
     log("下一步：读 outline_seed.md + slides/*.png，写 outline.md，填 coverage.csv。")
     return 0
 
